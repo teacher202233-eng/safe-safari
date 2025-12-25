@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>세이프 사파리 - 바둑돌 추가 버전</title>
+    <style>
+        :root { --cell-size: clamp(60px, 16vw, 85px); }
+        body { font-family: 'Malgun Gothic', sans-serif; background: #e8ecef; margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; user-select: none; }
+        .container { max-width: 600px; width: 100%; text-align: center; }
+        .header { background: #27ae60; color: white; padding: 15px; border-radius: 15px; margin-bottom: 10px; }
+        .result-msg { height: 30px; margin-bottom: 10px; font-weight: bold; font-size: 16px; }
+        .controls { display: flex; gap: 6px; justify-content: center; margin-bottom: 15px; flex-wrap: wrap; }
+        button { padding: 9px 14px; border-radius: 20px; border: none; background: #3498db; color: white; font-weight: bold; cursor: pointer; box-shadow: 0 4px #2980b9; }
+        button:active { transform: translateY(2px); box-shadow: 0 2px #2980b9; }
+        
+        .board { display: grid; grid-template-columns: repeat(5, var(--cell-size)); grid-template-rows: repeat(5, var(--cell-size)); gap: 5px; justify-content: center; margin: 10px auto; padding: 10px; background: #7f8c8d; border-radius: 15px; border: 5px solid #2c3e50; }
+        .cell { background: #ecf0f1; border-radius: 8px; position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer; border: 1.5px solid #bdc3c7; }
+        
+        /* 힌트 및 효과 */
+        .cell.danger-hint { background: #fab1a0 !important; }
+        .cell.safe-hint { background: #55efc4 !important; border: 2px solid #00b894; }
+        .cell.check-fail { background: #ff7675 !important; animation: shake 0.4s; }
+        .cell.check-success { background: #55efc4 !important; animation: pulse 1s infinite; }
+        @keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-5px)} 75%{transform:translateX(5px)} }
+        @keyframes pulse { 0%{box-shadow:0 0 0 0px #55efc4} 100%{box-shadow:0 0 0 15px rgba(0,0,0,0)} }
+
+        .emoji { font-size: calc(var(--cell-size) * 0.55); z-index: 5; }
+        
+        /* 바둑돌 스타일 */
+        .go-stone { width: 60%; height: 60%; background: radial-gradient(circle at 30% 30%, #4b4b4b, #1a1a1a); border-radius: 50%; box-shadow: 2px 4px 6px rgba(0,0,0,0.4); z-index: 10; }
+        
+        /* 화살표 스타일 */
+        .arrow-group { position: absolute; display: flex; gap: 1px; z-index: 6; pointer-events: none; }
+        .arrow-icon { color: #d63031; font-size: 8px; font-weight: bold; text-shadow: 1px 1px white; line-height: 1; }
+        
+        .inventory { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 12px; background: white; border-radius: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
+        .inv-item { width: 48px; height: 48px; background: #f1f2f6; border: 2px solid #dfe6e9; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 22px; cursor: pointer; transition: 0.2s; }
+        .inv-item.selected { border: 3px solid #3498db; background: #e1f5fe; transform: translateY(-3px); }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="header"><h1>🦁 세이프 사파리</h1></div>
+    <div id="resultMsg" class="result-msg"></div>
+    <div class="controls">
+        <button onclick="loadNextProblem()"># 문제 불러오기</button>
+        <button onclick="checkAnswer()" style="background:#2ecc71; box-shadow:0 4px #27ae60;"># 정답 확인</button>
+        <button onclick="toggleHint()">힌트</button>
+        <button onclick="clearBoard()" style="background:#e17055;">🧹 비우기</button>
+    </div>
+    <div id="board" class="board"></div>
+    <div id="inventory" class="inventory"></div>
+</div>
+
+<script>
+    const SIZE = 5;
+    let placed = [];
+    let selectedId = null;
+    let showHint = false;
+    let probIdx = 0;
+
+    const PIECE_DEFS = [
+        { id: 'lion', emoji: '🦁', arrows: ['U','UR','R','DR','D','DL','L','UL'], count: 1 },
+        { id: 'scorpion', emoji: '🦂', arrows: ['UL','UR','DL','DR'], count: 1 },
+        { id: 'hippo', emoji: '🦛', arrows: ['U','D','L','R'], count: 1 },
+        { id: 'rhino', emoji: '🦏', arrows: ['U','D','L','R'], count: 2 },
+        { id: 'elephant', emoji: '🐘', arrows: ['UL','UR','DL','DR'], count: 2 },
+        { id: 'leopard', emoji: '🐆', arrows: ['U','UR','R','DR','D','DL','L','UL'], count: 2 },
+        { id: 'rock', emoji: '🪨', isObstacle: true },
+        { id: 'go-stone', emoji: '⚫', isObstacle: true }, // 바둑돌 추가
+        { id: 'ranger', emoji: '🧍', isTarget: true }
+    ];
+
+    const PROBLEMS = [
+        { title: "레벨 1", setup: [{ id: 'lion', r: 0, c: 2 }, { id: 'rock', r: 2, c: 2 }] },
+        { title: "레벨 2", setup: [{ id: 'leopard', r: 2, c: 2 }, { id: 'rock', r: 1, c: 1 }, { id: 'rock', r: 3, c: 3 }] },
+        { title: "레벨 3", setup: [{ id: 'rhino', r: 0, c: 0 }, { id: 'elephant', r: 4, c: 4 }] }
+    ];
+
+    function init() {
+        renderBoard();
+        renderInventory();
+    }
+
+    function renderInventory() {
+        const inv = document.getElementById('inventory');
+        inv.innerHTML = PIECE_DEFS.map(def => `
+            <div class="inv-item ${selectedId === def.id ? 'selected' : ''}" onclick="selectItem('${def.id}')">
+                ${def.id === 'go-stone' ? '<div class="go-stone" style="width:30px; height:30px;"></div>' : def.emoji}
+            </div>
+        `).join('');
+    }
+
+    function selectItem(id) {
+        selectedId = (selectedId === id) ? null : id;
+        renderInventory();
+    }
+
+    function renderBoard() {
+        const board = document.getElementById('board');
+        board.innerHTML = '';
+        const dangerZones = calculateDanger();
+
+        for (let r = 0; r < SIZE; r++) {
+            for (let c = 0; c < SIZE; c++) {
+                const cell = document.createElement('div');
+                cell.className = 'cell';
+                const piece = placed.find(p => p.r === r && p.c === c);
+                
+                if (showHint && dangerZones[r][c]) cell.classList.add('danger-hint');
+                if (showHint && !dangerZones[r][c] && !piece) cell.classList.add('safe-hint');
+
+                cell.onclick = () => handleCellClick(r, c);
+                
+                if (piece) {
+                    if (piece.id === 'go-stone') {
+                        const stone = document.createElement('div');
+                        stone.className = 'go-stone';
+                        cell.appendChild(stone);
+                    } else {
+                        const box = document.createElement('div');
+                        box.className = 'piece-box';
+                        box.innerHTML = `<span class="emoji">${piece.emoji}</span>`;
+                        if (piece.arrows) {
+                            piece.arrows.forEach(dir => box.appendChild(createArrows(dir, piece.count)));
+                        }
+                        cell.appendChild(box);
+                    }
+                }
+                board.appendChild(cell);
+            }
+        }
+    }
+
+    function createArrows(dir, count) {
+        const group = document.createElement('div');
+        group.className = 'arrow-group';
+        const styles = {
+            U: 'top:2px;left:50%;transform:translateX(-50%)',
+            D: 'bottom:2px;left:50%;transform:translateX(-50%) rotate(180deg)',
+            L: 'top:50%;left:2px;transform:translateY(-50%) rotate(270deg)',
+            R: 'top:50%;right:2px;transform:translateY(-50%) rotate(90deg)',
+            UL: 'top:4px;left:4px;transform:rotate(-45deg)',
+            UR: 'top:4px;right:4px;transform:rotate(45deg)',
+            DL: 'bottom:4px;left:4px;transform:rotate(-135deg)',
+            DR: 'bottom:4px;right:4px;transform:rotate(135deg)'
+        };
+        group.style = styles[dir];
+        for (let i = 0; i < count; i++) {
+            const span = document.createElement('span');
+            span.className = 'arrow-icon';
+            span.innerText = '▲';
+            group.appendChild(span);
+        }
+        return group;
+    }
+
+    function calculateDanger() {
+        const danger = Array.from({ length: SIZE }, () => Array(SIZE).fill(false));
+        const vecs = { U:[-1,0], D:[1,0], L:[0,-1], R:[0,1], UL:[-1,-1], UR:[-1,1], DL:[1,-1], DR:[1,1] };
+        placed.forEach(p => {
+            if (p.arrows) {
+                p.arrows.forEach(dir => {
+                    let nr = p.r + vecs[dir][0], nc = p.c + vecs[dir][1];
+                    while (nr>=0 && nr<SIZE && nc>=0 && nc<SIZE) {
+                        danger[nr][nc] = true;
+                        // 장애물(바위, 바둑돌)이나 다른 동물이 있으면 공격 경로 차단
+                        if (placed.some(item => item.r===nr && item.c===nc && (item.isObstacle || item.arrows))) break;
+                        nr += vecs[dir][0]; nc += vecs[dir][1];
+                    }
+                });
+            }
+        });
+        return danger;
+    }
+
+    function handleCellClick(r, c) {
+        const idx = placed.findIndex(p => p.r === r && p.c === c);
+        if (selectedId) {
+            // 같은 자리에 같은 아이템이 있으면 삭제 (Toggle)
+            if (idx !== -1 && placed[idx].id === selectedId) {
+                placed.splice(idx, 1);
+            } else {
+                if (idx !== -1) placed.splice(idx, 1);
+                const def = PIECE_DEFS.find(d => d.id === selectedId);
+                placed.push({ ...def, r, c });
+            }
+        } else if (idx !== -1) {
+            placed.splice(idx, 1);
+        }
+        renderBoard();
+        document.getElementById('resultMsg').innerText = ""; // 클릭 시 메시지 리셋
+    }
+
+    function checkAnswer() {
+        const rangers = placed.filter(p => p.id === 'ranger');
+        const msg = document.getElementById('resultMsg');
+        if (rangers.length === 0) {
+            msg.innerText = "레인저(🧍)를 배치해 주세요!";
+            msg.style.color = "#e17055";
+            return;
+        }
+        const danger = calculateDanger();
+        const isSafe = rangers.every(r => !danger[r.r][r.c]);
+        
+        msg.innerText = isSafe ? "정답입니다! 🎉" : "앗! 위험합니다! ⚠️";
+        msg.style.color = isSafe ? "#27ae60" : "#d63031";
+        
+        renderBoard(); // 결과 반영을 위해 재렌더링
+    }
+
+    function toggleHint() { showHint = !showHint; renderBoard(); }
+    function clearBoard() { placed = []; renderBoard(); document.getElementById('resultMsg').innerText = ""; }
+    
+    function loadNextProblem() {
+        const prob = PROBLEMS[probIdx];
+        placed = prob.setup.map(p => ({ ...PIECE_DEFS.find(d => d.id === p.id), ...p }));
+        probIdx = (probIdx + 1) % PROBLEMS.length;
+        showHint = false;
+        document.getElementById('resultMsg').innerText = "";
+        renderBoard();
+    }
+
+    init();
+</script>
+</body>
+</html>
